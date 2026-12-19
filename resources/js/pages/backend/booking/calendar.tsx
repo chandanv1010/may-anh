@@ -239,6 +239,22 @@ export default function BookingCalendar({ machines, users, bookings, catalogues,
         }
     };
 
+    // Chế độ mặc định (không chọn khoảng ngày) hiện 14 ngày. Trước đây bấm mũi tên chỉ đổi
+    // currentDate ở trình duyệt, không gọi lại máy chủ, nên lịch vẫn dùng dữ liệu đặt máy
+    // nạp lúc mở trang (hôm nay ±30 ngày). Lùi/tiến quá mốc đó thì các ca đã đặt biến mất
+    // khỏi lịch dù đơn vẫn còn (vd. đơn 17–24/01 chỉ hiện đến 18/01). Giờ mỗi lần chuyển
+    // kỳ đều xin máy chủ dữ liệu của đúng 14 ngày đang xem.
+    const shiftDefaultWindow = (deltaDays: number) => {
+        const newDate = addDays(currentDate, deltaDays);
+        setCurrentDate(newDate);
+        const start = startOfWeek(newDate, { locale: vi });
+        router.get(
+            '/backend/booking/calendar',
+            { start_date: format(start, 'yyyy-MM-dd'), end_date: format(addDays(start, 13), 'yyyy-MM-dd') },
+            { preserveState: true }
+        );
+    };
+
     const prevPeriod = () => {
         if (customRange?.from && customRange?.to) {
             const diffTime = Math.abs(customRange.to.getTime() - customRange.from.getTime());
@@ -253,7 +269,7 @@ export default function BookingCalendar({ machines, users, bookings, catalogues,
                 { preserveState: true }
             );
         } else {
-            setCurrentDate(prev => addDays(prev, -14));
+            shiftDefaultWindow(-14);
         }
     };
 
@@ -271,7 +287,7 @@ export default function BookingCalendar({ machines, users, bookings, catalogues,
                 { preserveState: true }
             );
         } else {
-            setCurrentDate(prev => addDays(prev, 14));
+            shiftDefaultWindow(14);
         }
     };
 
