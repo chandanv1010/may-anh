@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { router, usePage } from '@inertiajs/react';
 import { Product, User, Customer } from '@/types';
 import { Button } from '@/components/ui/button';
@@ -273,16 +273,54 @@ export function BookingFormModal({
         setIsSubmitting(false);
     };
 
+    // Danh sách gợi ý khách hàng: đóng khi click ra ngoài, bấm Esc, hoặc sau
+    // SUGGEST_IDLE_SECONDS giây không thao tác (có đếm ngược ở cuối danh sách).
+    const SUGGEST_IDLE_SECONDS = 5;
+    const customerBoxRef = useRef<HTMLDivElement>(null);
+    const customerSearchSeq = useRef(0);
+    const [suggestCountdown, setSuggestCountdown] = useState(SUGGEST_IDLE_SECONDS);
+    const suggestionsOpen = customerSuggestions.length > 0;
+
+    const closeCustomerSuggestions = () => {
+        customerSearchSeq.current++; // bỏ qua kết quả tìm kiếm đang chờ, để danh sách không tự mở lại
+        setCustomerSuggestions([]);
+        setSuggestCountdown(SUGGEST_IDLE_SECONDS); // lần mở sau không đọc lại giá trị 0 cũ
+    };
+    const resetSuggestCountdown = () => setSuggestCountdown(SUGGEST_IDLE_SECONDS);
+
+    useEffect(() => {
+        if (!suggestionsOpen) return;
+        setSuggestCountdown(SUGGEST_IDLE_SECONDS);
+        // Esc: xử lý ở onEscapeKeyDown của DialogContent (Radix bắt phím Esc trước listener của document)
+        const onPointerDown = (e: PointerEvent) => {
+            if (customerBoxRef.current && !customerBoxRef.current.contains(e.target as Node)) closeCustomerSuggestions();
+        };
+        document.addEventListener('pointerdown', onPointerDown, true);
+        return () => document.removeEventListener('pointerdown', onPointerDown, true);
+    }, [suggestionsOpen]);
+
+    useEffect(() => {
+        if (!suggestionsOpen) return;
+        if (suggestCountdown <= 0) {
+            closeCustomerSuggestions();
+            return;
+        }
+        const timer = setTimeout(() => setSuggestCountdown((s) => s - 1), 1000);
+        return () => clearTimeout(timer);
+    }, [suggestionsOpen, suggestCountdown]);
+
     const handleCustomerSearch = async (query: string) => {
         setCustomerSearch(query);
         setCustomerData({ ...customerData, name: query });
         setSelectedCustomer(null);
+        resetSuggestCountdown();
+        const seq = ++customerSearchSeq.current;
         if (query.length >= 1) {
             setIsSearching(true);
             try {
                 const response = await fetch(`/backend/booking/search-customer?query=${encodeURIComponent(query)}`);
                 const data = await response.json();
-                setCustomerSuggestions(data);
+                if (seq === customerSearchSeq.current) setCustomerSuggestions(data);
             } catch (error) {
                 console.error('Search failed', error);
             } finally {
@@ -296,7 +334,7 @@ export function BookingFormModal({
     const selectCustomer = (customer: any) => {
         setCustomerData({ name: customer.name, phone: customer.phone || '' });
         setCustomerSearch(customer.name);
-        setCustomerSuggestions([]);
+        closeCustomerSuggestions();
         setSelectedCustomer(customer);
     };
 
@@ -571,6 +609,13 @@ export function BookingFormModal({
             <DialogContent 
                 className="sm:max-w-[700px] p-0 overflow-hidden border-none shadow-2xl rounded-xl max-h-[90vh] flex flex-col"
                 onInteractOutside={(e) => e.preventDefault()}
+                onEscapeKeyDown={(e) => {
+                    // Đang mở danh sách gợi ý khách hàng: Esc chỉ đóng danh sách, giữ popup tạo đơn
+                    if (suggestionsOpen) {
+                        e.preventDefault();
+                        closeCustomerSuggestions();
+                    }
+                }}
             >
                 <DialogHeader className="bg-[#0088FF] text-white p-4 flex flex-row items-center justify-between space-y-0 shrink-0">
                     <DialogTitle className="text-lg font-bold flex items-center gap-2">
@@ -669,23 +714,36 @@ export function BookingFormModal({
                             <>
                                 <div className="col-span-12 md:col-span-4 space-y-2 relative">
                                     <Label className="text-sm font-semibold text-slate-700">Tên khách hàng (*):</Label>
-                                    <div className="relative">
-                                        <Input 
-                                            placeholder="Nhập tên khách hàng" 
+                                    <div className="relative" ref={customerBoxRef}>
+                                        <Input
+                                            placeholder="Nhập tên khách hàng"
                                             className="bg-white pl-9 border-slate-200 h-11" 
                                             value={customerSearch}
                                             onChange={(e) => handleCustomerSearch(e.target.value)}
                                             disabled={isLocked}
                                         />
                                         <UserIcon className="absolute left-3 top-3 h-5 w-5 text-slate-400" />
-                                        {customerSuggestions.length > 0 && (
-                                            <div className="absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-md shadow-lg max-h-60 overflow-auto">
-                                                {customerSuggestions.map((c) => (
-                                                    <div key={c.id} className="p-3 hover:bg-slate-50 cursor-pointer border-b border-slate-100" onClick={() => selectCustomer(c)}>
-                                                        <div className="font-bold text-sm text-slate-800">{c.name}</div>
-                                                        <div className="text-xs text-slate-500">{c.phone || 'Không có SĐT'}</div>
-                                                    </div>
-                                                ))}
+                                        {suggestionsOpen && (
+                                            <div
+                                                className="absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-md shadow-lg"
+                                                onMouseMove={resetSuggestCountdown}
+                                                onWheel={resetSuggestCountdown}
+                                                onTouchStart={resetSuggestCountdown}
+                                            >
+                                                <div className="max-h-60 overflow-auto">
+                                                    {customerSuggestions.map((c) => (
+                                                        <div key={c.id} className="p-3 hover:bg-slate-50 cursor-pointer border-b border-slate-100" onClick={() => selectCustomer(c)}>
+                                                            <div className="font-bold text-sm text-slate-800">{c.name}</div>
+                                                            <div className="text-xs text-slate-500">{c.phone || 'Không có SĐT'}</div>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                                <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs text-slate-500 bg-slate-50 border-t border-slate-100 rounded-b-md">
+                                                    <span>Tự đóng sau {suggestCountdown}s</span>
+                                                    <button type="button" className="text-slate-600 hover:text-slate-900 underline" onClick={closeCustomerSuggestions}>
+                                                        Đóng
+                                                    </button>
+                                                </div>
                                             </div>
                                         )}
                                     </div>
